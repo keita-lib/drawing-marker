@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>drawing-marker</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22%2314385f%22%2F%3E%3Cpath%20d%3D%22M14%2051%2034%2030%22%20stroke%3D%22%23fff%22%20stroke-width%3D%225%22%20stroke-linecap%3D%22round%22%2F%3E%3Ccircle%20cx%3D%2214%22%20cy%3D%2251%22%20r%3D%226%22%20fill%3D%22%23fff%22%2F%3E%3Ccircle%20cx%3D%2239%22%20cy%3D%2225%22%20r%3D%2217%22%20fill%3D%22%23ffd400%22%20stroke%3D%22%23fff%22%20stroke-width%3D%224%22%2F%3E%3Cpath%20d%3D%22m31%2025%206%206%2011-12%22%20fill%3D%22none%22%20stroke%3D%22%2314385f%22%20stroke-width%3D%225.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
 <style>
   * { box-sizing: border-box; }
   body { margin:0; height:100vh; display:flex; font:14px/1.5 "Yu Gothic UI",Meiryo,sans-serif; color:#222; }
@@ -40,7 +41,12 @@
 </head>
 <body>
 <div id="side">
-  <strong style="font-size:18px">drawing-marker</strong>
+  <div style="display:flex;align-items:center;gap:8px">
+    <svg width="40" height="40" aria-hidden="true" style="flex:none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#14385f"/><path d="M14 51 34 30" stroke="#fff" stroke-width="5" stroke-linecap="round"/><circle cx="14" cy="51" r="6" fill="#fff"/><circle cx="39" cy="25" r="17" fill="#ffd400" stroke="#fff" stroke-width="4"/><path d="m31 25 6 6 11-12" fill="none" stroke="#14385f" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <strong style="font-size:20px;letter-spacing:-.3px;color:#14385f;white-space:nowrap">drawing<span style="background:linear-gradient(transparent 58%,#ffd400 58%);padding:0 2px">-marker</span></strong>
+  </div>
+  <div style="font-size:12px;color:#555">開発者: keita nakamori　&copy; 2026 keita nakamori　改変・再配布禁止</div>
+  <div style="font-size:11px;color:#555;margin-top:4px"><b>免責:</b> 本ソフトウェアは現状のまま提供し、いかなる保証もしません。本ソフトウェアの使用、または使用できないことによって生じたいかなる損害（印の付け間違いや付け漏れ、それに基づく組立・手配の誤りを含む）についても、開発者は一切の責任を負いません。結果の確認と判断は、利用者の責任で行ってください。</div>
   <div>
     <h2>1. 組立図面を読み込む（PDF・画像、複数可）</h2>
     <label class="filebtn">ファイルを選ぶ<input id="file" type="file" multiple accept=".pdf,image/*" hidden></label>
@@ -72,7 +78,7 @@
     <div id="hint" style="font-size:12px;color:#555"></div>
     <div class="row">
       <button id="ocr">文字認識(OCR)</button>
-      <span style="font-size:12px">取り込み時に自動実行。失敗したときのやり直し用</span>
+      <span style="font-size:12px">取り込み時に自動実行（保存した結果があれば省く）。読み直すときに押す</span>
     </div>
   </div>
   <div class="row">
@@ -506,6 +512,29 @@ function forget(p, m) {
   saveLearned(p);
 }
 
+/* ---------- OCR結果の保存（このPCのブラウザ内） ---------- */
+const OCR_VERSION = 1;  // 読み取り方を変えたら増やして、古い結果を使わないようにする
+function loadOcr(p) {
+  try {
+    const s = JSON.parse(localStorage.getItem(p.key + ":ocr"));
+    if (s?.v !== OCR_VERSION) return;
+    Object.assign(p, { tokens: s.tokens, unread: s.unread, rings: s.rings, ocred: true, saved: true });
+  } catch {}
+}
+function askSaveOcr() {
+  const list = pages.filter(p => p.ocred && !p.saved && !p.asked);
+  if (!list.length) return;
+  for (const p of list) p.asked = true;
+  if (!confirm(`OCRの結果を保存しますか？（${list.length}ページ）\n保存すると、次に同じ図面を取り込んだときはOCRを省きます。`)) return;
+  try {
+    for (const p of list) {
+      localStorage.setItem(p.key + ":ocr", JSON.stringify({ v: OCR_VERSION, tokens: p.tokens, unread: p.unread, rings: p.rings }));
+      p.saved = true;
+    }
+    status(`OCRの結果を保存しました（${list.length}ページ）。`);
+  } catch { status("保存できる容量を超えたため、一部のOCR結果は保存できませんでした。"); }
+}
+
 /* ---------- 読み込み ---------- */
 async function addFiles(files) {
   if (busy) return;
@@ -526,6 +555,9 @@ async function addFiles(files) {
   status(`${pages.length}ページ読み込み済み（番号 ${index.size}種類の座標を登録）`);
   if (pages.some(p => !p.ocred)) await ocr(true);  // 取り込みと同時に全ページをOCR
   await locate(pages.filter(p => p.rings === undefined));
+  const reused = pages.filter(p => p.saved && !p.asked).length;
+  if (reused) status(`${pages.length}ページ読み込み済み（うち${reused}ページは保存したOCR結果を使用）`);
+  askSaveOcr();
 }
 
 async function locate(list) {
@@ -577,6 +609,8 @@ function addPage(doc, p) {
   Object.assign(p, { id: ++pageSeq, doc, marks: [], ocred: false });
   p.key = `drawing-marker:${doc.id}:${p.pdfPage ? p.pdfPage.pageNumber : 1}`;
   p.learned = loadLearned(p.key);
+  p.layer = p.tokens;  // 読み直すときに使う元の文字情報
+  loadOcr(p);
   p.ignored = loadLearned(p.key + ":ignored");  // 利用者が消した赤い丸
   doc.pages.push(p);
   pages.push(p);
@@ -699,6 +733,31 @@ async function findBalloons(p) {
     if (t.ring) p.rings++;
   }
   markPartial(img, p.tokens);
+  for (const t of p.tokens) t.table = !t.ring && /\d/.test(t.text) && inTable(img, t);
+}
+
+// 文字が表のマス目の中にあるか（部品表や表題欄の番号には印を付けない）。
+// 上下左右を線で囲まれ、縦線が隣のマスまで続いていれば表とみなす。番号を四角で囲んだだけのものは除かない
+function inTable({ dark, scale }, t) {
+  const x0 = t.x * scale, x1 = (t.x + t.w) * scale, y0 = t.y * scale, y1 = (t.y + t.h) * scale;
+  const H = y1 - y0, mid = (y0 + y1) / 2, xs = [x0, (x0 + x1) / 2, x1];
+  const scan = (from, step, count, hit) => {
+    for (let i = 0; i <= count; i++) if (hit(from + step * i)) return from + step * i;
+    return null;
+  };
+  const flat = y => xs.every(x => dark(x, y));
+  const top = scan(mid - H * .6, -1, H * 2.2, flat), bottom = scan(mid + H * .6, 1, H * 2.2, flat);
+  if (top === null || bottom === null) return false;
+  const height = bottom - top;
+  const upright = (x, from, to) => {
+    for (let i = 0; i <= 12; i++) if (!dark(x, from + (to - from) * i / 12)) return false;
+    return true;
+  };
+  const side = x => upright(x, top + 2, bottom - 2);
+  const left = scan(x0 - 2, -1, H * 15, side), right = scan(x1 + 2, 1, H * 15, side);
+  if (left === null || right === null) return false;
+  return [left, right].some(x => [-1, 0, 1].some(d =>
+    upright(x + d, top - height * .8, top) || upright(x + d, bottom, bottom + height * .8)));
 }
 
 /* ---------- 部品番号と座標の索引 ---------- */
@@ -726,10 +785,10 @@ function buildIndex() {
     const no = core(t.text);
     if (!/^(?=.*\d)[A-Z0-9-]{1,30}$/.test(no) || t.partial || isFragment(t, page.tokens)) continue;
     if (!index.has(no)) index.set(no, []);
-    index.get(no).push({ page, x: t.x, y: t.y, w: t.w, h: t.h, ring: t.ring, doubt: t.doubt });
+    index.get(no).push({ page, x: t.x, y: t.y, w: t.w, h: t.h, ring: t.ring, doubt: t.doubt, table: t.table });
     for (const alt of t.alts || []) {  // 別の読み方をした候補は要確認として引けるようにする
       if (!index.has(alt)) index.set(alt, []);
-      index.get(alt).push({ page, x: t.x, y: t.y, w: t.w, h: t.h, ring: t.ring, doubt: true });
+      index.get(alt).push({ page, x: t.x, y: t.y, w: t.w, h: t.h, ring: t.ring, doubt: true, table: t.table });
     }
   }
   addLearned();
@@ -933,7 +992,9 @@ function candidates(no, list) {
   const exact = index.get(no) || [];
   if (no.length < 5 || !/[A-Z-]/.test(no)) return exact;
   const want = loose(no);
-  return exact.concat([...index.keys()].filter(k => k !== no && !list.includes(k) && loose(k) === want)
+  // 引出線が重なって頭の文字が欠けた読み（J345-55A-27 を 345-55A-27 と読む）も、完全一致がなければ候補にする
+  const cut = k => !exact.some(e => !e.table) && k.length >= 6 && k.length >= no.length - 5 && k.includes("-") && no.endsWith(k);
+  return exact.concat([...index.keys()].filter(k => k !== no && !list.includes(k) && (loose(k) === want || cut(k)))
     .flatMap(k => index.get(k).map(e => ({ ...e, doubt: true }))));
 }
 
@@ -944,6 +1005,7 @@ function mark() {
     const keys = partial ? [...index.keys()].filter(k => k.includes(no) && (k === no || !list.includes(k))) : [no];
     for (const e of partial ? keys.flatMap(k => index.get(k) || []) : candidates(no, list)) {
       const p = e.page, cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+      if (!e.learned && e.table) continue;  // 部品表の中
       if (!e.learned && $("#ringOnly").checked && p.rings >= 3 && !e.ring) continue;
       // 人が番号を確定した丸には、自動の候補を重ねない
       if (e.ring && p.marks.some(o => o.manual && o.ring && Math.hypot(o.ring.x - e.ring.x, o.ring.y - e.ring.y) < e.ring.r)) continue;
@@ -1391,11 +1453,11 @@ $("#remove").onclick = () => {
   status(`${pages.length}ページ読み込み済み`);
 };
 $("#unlearn").onclick = () => {
-  const list = (current ? [current] : pages).filter(p => p.learned.length || p.ignored.length);
-  const n = list.reduce((s, p) => s + p.learned.length + p.ignored.length, 0);
+  const list = (current ? [current] : pages).filter(p => p.learned.length || p.ignored.length || p.saved);
+  const n = list.reduce((s, p) => s + p.learned.length + p.ignored.length + (p.saved ? 1 : 0), 0);
   if (!n) return status("覚えている内容はありません。");
-  if (!confirm(`手動で追加・確定・消去した ${n}件を元に戻しますか？（表示中の図面が対象）`)) return;
-  for (const p of list) { p.learned = []; saveLearned(p); p.ignored = []; localStorage.removeItem(p.key + ":ignored"); }
+  if (!confirm(`手動で追加・確定・消去した内容と、保存したOCR結果を削除しますか？（表示中の図面が対象）`)) return;
+  for (const p of list) { p.learned = []; saveLearned(p); p.ignored = []; localStorage.removeItem(p.key + ":ignored"); localStorage.removeItem(p.key + ":ocr"); p.saved = false; }
   buildIndex(); mark();
 };
 $("#run").onclick = () => { removed.clear(); mark(); if (!pages.length) status("先に図面を読み込んでください。"); };
@@ -1405,7 +1467,14 @@ let timer;
 $("#numbers").oninput = () => { clearTimeout(timer); timer = setTimeout(mark, 300); };
 $("#sheets").onchange = e => { show(e.target.value === "" ? null : pages[+e.target.value]); $("#main").scrollTop = 0; };
 $("#color").oninput = () => pages.forEach(draw);
-$("#ocr").onclick = async () => { await ocr(false); await locate(pages); };
+$("#ocr").onclick = async () => {
+  if (busy) return;
+  for (const p of current ? [current] : pages)
+    Object.assign(p, { tokens: p.layer, ocred: false, saved: false, asked: false, rings: undefined, unread: undefined });
+  await ocr(false);
+  await locate(pages);
+  askSaveOcr();
+};
 $("#pdf").onclick = savePdf;
 $("#csv").onclick = saveCsv;
 $("#coords").onclick = saveCoords;
