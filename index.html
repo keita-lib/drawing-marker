@@ -29,7 +29,7 @@
   .mark { fill:var(--c); fill-opacity:.45; stroke:var(--c); cursor:pointer; }
   .mark.doubt { fill:#ff7a00; stroke:#ff7a00; stroke-width:2; stroke-dasharray:4 2; }
   .unread { fill:#e00; fill-opacity:.08; stroke:#e00; stroke-width:2; stroke-dasharray:4 2; cursor:pointer; }
-  .excl { fill:#000; fill-opacity:.08; stroke:#c00; stroke-dasharray:6 4; cursor:pointer; }
+  .ghost { fill:#000; fill-opacity:.08; stroke:#c00; stroke-dasharray:6 4; }
   #busy { position:fixed; z-index:10; left:calc(50% + 160px); top:45%; transform:translate(-50%,-50%);
           background:rgba(0,0,0,.8); color:#fff; padding:18px 32px; border-radius:8px; text-align:center; pointer-events:none; }
   #busy b { display:block; font-size:24px; }
@@ -68,7 +68,6 @@
     <div class="row">
       <button data-mode="view" class="on">印の削除</button>
       <button data-mode="add">手動で追加</button>
-      <button data-mode="excl">除外範囲</button>
     </div>
     <div id="hint" style="font-size:12px;color:#555"></div>
     <div class="row">
@@ -454,12 +453,11 @@ else if (typeof exports === 'object')
 const $ = s => document.querySelector(s);
 const SVGNS = "http://www.w3.org/2000/svg";
 const HINTS = {
-  view: "印や除外範囲をクリックすると消えます。",
+  view: "印をクリックすると消えます（手動で追加した印も同じ）。",
   add: "印を付けたいフーセンをクリックします（ドラッグで囲むことも可）。",
-  excl: "部品表や表題欄をドラッグで囲むと、その中には自動で印を付けません。"
 };
 let docs = [];     // {name, bytes?, pages:[page]}
-let pages = [];    // {doc, pdfPage?, img?, w, h, tokens, marks, excl, el, svg, canvas, ocred}
+let pages = [];    // {doc, pdfPage?, img?, w, h, tokens, marks, el, svg, canvas, ocred}
 let index = new Map();  // 部品番号 → [{page, x, y, w, h}]（座標はページ左上が原点）
 let zoom = 1, mode = "view", selected = null, busy = false;
 
@@ -576,9 +574,10 @@ async function addImage(file) {
 }
 
 function addPage(doc, p) {
-  Object.assign(p, { id: ++pageSeq, doc, marks: [], excl: [], ocred: false });
+  Object.assign(p, { id: ++pageSeq, doc, marks: [], ocred: false });
   p.key = `drawing-marker:${doc.id}:${p.pdfPage ? p.pdfPage.pageNumber : 1}`;
   p.learned = loadLearned(p.key);
+  p.ignored = loadLearned(p.key + ":ignored");  // 利用者が消した赤い丸
   doc.pages.push(p);
   pages.push(p);
 }
@@ -852,11 +851,6 @@ function rectEl(r, cls) {
 function draw(p) {
   p.svg.textContent = "";
   p.svg.style.setProperty("--c", $("#color").value);
-  for (const r of p.excl) {
-    const el = rectEl(r, "excl");
-    el.onclick = () => { if (mode === "view") { p.excl.splice(p.excl.indexOf(r), 1); mark(); } };
-    p.svg.append(el);
-  }
   drawUnread(p);
   for (const m of p.marks) {
     let el;
@@ -869,8 +863,8 @@ function draw(p) {
     const t = document.createElementNS(SVGNS, "title");
     t.textContent = m.doubt ? `${m.no}（要確認：クリックで確定）` : m.no;
     el.append(t);
+    el.onpointerdown = e => e.stopPropagation();  // 印の上では手動追加を始めない
     el.onclick = () => {
-      if (mode !== "view") return;
       if (m.doubt) {  // 要確認の印は、番号を確かめて確定する（空欄にすると消える）
         const answer = prompt("要確認の印です。この丸の部品番号は？（違うなら直す。空欄でOKは印を消す）", m.no);
         if (answer === null) return;
@@ -884,7 +878,12 @@ function draw(p) {
         }
       }
       p.marks.splice(p.marks.indexOf(m), 1);
-      if (m.manual) { forget(p, m); buildIndex(); return mark(); }
+      if (m.manual) {
+        forget(p, m);
+        buildIndex();
+        for (const e of index.get(m.no) || []) if (e.page === p && samePlace(e, m)) removed.add(key(p, { ...e, no: m.no }));
+        return mark();
+      }
       if (!m.manual) removed.add(key(p, m));
       draw(p); table();
     };
@@ -893,7 +892,16 @@ function draw(p) {
 }
 
 // 読めなかった丸（印が付くまで赤の点線で知らせる）
-const covered = (p, c) => [...p.marks, ...p.learned].some(m => Math.hypot(m.x + m.w / 2 - c.x, m.y + m.h / 2 - c.y) < c.r);
+const covered = (p, c) => [...p.marks, ...p.learned].some(m => Math.hypot(m.x + m.w / 2 - c.x, m.y + m.h / 2 - c.y) < c.r)
+  || p.ignored.some(o => Math.hypot(o.x - c.x, o.y - c.y) < c.r);
+
+// フーセンではない丸は、次に取り込んだときも出さない
+function ignoreCircle(p, c) {
+  p.ignored.push({ x: c.x, y: c.y });
+  try { localStorage.setItem(p.key + ":ignored", JSON.stringify(p.ignored)); }
+  catch { status("消した内容を保存できませんでした（次回には引き継がれません）。"); }
+  draw(p);
+}
 
 function drawUnread(p) {
   for (const c of p.unread || []) {
@@ -901,7 +909,7 @@ function drawUnread(p) {
     const el = document.createElementNS(SVGNS, "circle");
     el.setAttribute("cx", c.x); el.setAttribute("cy", c.y); el.setAttribute("r", c.r);
     el.setAttribute("class", "unread");
-    el.onclick = () => { if (mode === "view") addManual(p, null, [c.x, c.y]); };
+    el.onclick = () => { if (mode === "view") addManual(p, null, [c.x, c.y], c); };
     p.svg.append(el);
   }
 }
@@ -936,7 +944,6 @@ function mark() {
     const keys = partial ? [...index.keys()].filter(k => k.includes(no) && (k === no || !list.includes(k))) : [no];
     for (const e of partial ? keys.flatMap(k => index.get(k) || []) : candidates(no, list)) {
       const p = e.page, cx = e.x + e.w / 2, cy = e.y + e.h / 2;
-      if (!e.learned && p.excl.some(r => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h)) continue;
       if (!e.learned && $("#ringOnly").checked && p.rings >= 3 && !e.ring) continue;
       // 人が番号を確定した丸には、自動の候補を重ねない
       if (e.ring && p.marks.some(o => o.manual && o.ring && Math.hypot(o.ring.x - e.ring.x, o.ring.y - e.ring.y) < e.ring.r)) continue;
@@ -1005,7 +1012,7 @@ function jump(p, m) {
   if (el) el.animate([{ strokeWidth: 30 }, { strokeWidth: 1 }], { duration: 900 });
 }
 
-/* ---------- ドラッグ（手動追加・除外範囲） ---------- */
+/* ---------- ドラッグ（手動追加） ---------- */
 function bindDrag(p) {
   p.svg.onpointerdown = e => {
     if (mode === "view" || e.button !== 0) return;
@@ -1015,7 +1022,7 @@ function bindDrag(p) {
     };
     const start = pos(e);
     let r = null;
-    const ghost = rectEl({ x: 0, y: 0, w: 0, h: 0 }, "excl");
+    const ghost = rectEl({ x: 0, y: 0, w: 0, h: 0 }, "ghost");
     p.svg.append(ghost);
     p.svg.setPointerCapture(e.pointerId);
     p.svg.onpointermove = ev => {
@@ -1028,12 +1035,11 @@ function bindDrag(p) {
       ghost.remove();
       const dragged = r && r.w >= 3 && r.h >= 3;
       if (mode === "add") addManual(p, dragged ? r : null, start);
-      else if (dragged) { p.excl.push(r); mark(); }
     };
   };
 }
 
-async function addManual(p, r, [x, y]) {
+async function addManual(p, r, [x, y], unread) {
   const unit = Math.max(p.w, p.h) * .008;  // 図面の文字の大きさの目安
   const t = p.tokens.find(t => {
     const c = t.ring;
@@ -1042,7 +1048,9 @@ async function addManual(p, r, [x, y]) {
   const ring = !r && (t?.ring || ringAt(await pageDark(p), x, y, unit, unit));
   const box = r || (ring ? { x: ring.x - ring.r, y: ring.y - ring.r, w: ring.r * 2, h: ring.r * 2 }
                          : { x: x - unit, y: y - unit, w: unit * 2, h: unit * 2 });
-  const answer = prompt("この場所の部品番号", (t && !r) ? core(t.text) : (selected || ""));
+  const answer = unread ? prompt("読めなかった丸です。部品番号は？（フーセンでなければ、空欄のままOKで消す）", "")
+                        : prompt("この場所の部品番号", (t && !r) ? core(t.text) : (selected || ""));
+  if (unread && answer === "") return ignoreCircle(p, unread);
   const no = core(answer || "");
   if (!no) return;
   if (!numbers().includes(no)) $("#numbers").value = ($("#numbers").value.trimEnd() + "\n" + no).trim();
@@ -1383,11 +1391,11 @@ $("#remove").onclick = () => {
   status(`${pages.length}ページ読み込み済み`);
 };
 $("#unlearn").onclick = () => {
-  const list = (current ? [current] : pages).filter(p => p.learned.length);
-  const n = list.reduce((s, p) => s + p.learned.length, 0);
+  const list = (current ? [current] : pages).filter(p => p.learned.length || p.ignored.length);
+  const n = list.reduce((s, p) => s + p.learned.length + p.ignored.length, 0);
   if (!n) return status("覚えている内容はありません。");
-  if (!confirm(`手動で追加・確定した ${n}件を削除しますか？（表示中の図面が対象）`)) return;
-  for (const p of list) { p.learned = []; saveLearned(p); }
+  if (!confirm(`手動で追加・確定・消去した ${n}件を元に戻しますか？（表示中の図面が対象）`)) return;
+  for (const p of list) { p.learned = []; saveLearned(p); p.ignored = []; localStorage.removeItem(p.key + ":ignored"); }
   buildIndex(); mark();
 };
 $("#run").onclick = () => { removed.clear(); mark(); if (!pages.length) status("先に図面を読み込んでください。"); };
