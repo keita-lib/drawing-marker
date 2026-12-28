@@ -55,7 +55,7 @@
   <div>
     <h2>2. マーキングする部品番号</h2>
     <div style="font-size:12px;color:#555">1行に1つの箇条書き（・や - は付けても可）。入力するとすぐ印が付きます。</div>
-    <textarea id="numbers" placeholder="・101&#10;・102&#10;・A-205"></textarea>
+    <textarea id="numbers" placeholder="・P123-11A&#10;・K456-23A-1"></textarea>
     <div class="row">
       <button id="run" class="primary">マーキング</button>
       <input id="color" type="color" value="#ffd400" title="マーカーの色">
@@ -513,7 +513,7 @@ function forget(p, m) {
 }
 
 /* ---------- OCR結果の保存（このPCのブラウザ内） ---------- */
-const OCR_VERSION = 1;  // 読み取り方を変えたら増やして、古い結果を使わないようにする
+const OCR_VERSION = 2;  // 読み取り方を変えたら増やして、古い結果を使わないようにする
 function loadOcr(p) {
   try {
     const s = JSON.parse(localStorage.getItem(p.key + ":ocr"));
@@ -738,8 +738,12 @@ async function findBalloons(p) {
 
 // 文字が表のマス目の中にあるか（部品表や表題欄の番号には印を付けない）。
 // 上下左右を線で囲まれ、縦線が隣のマスまで続いていれば表とみなす。番号を四角で囲んだだけのものは除かない
-function inTable({ dark, scale }, t) {
-  const x0 = t.x * scale, x1 = (t.x + t.w) * scale, y0 = t.y * scale, y1 = (t.y + t.h) * scale;
+function inTable({ dark: pixel, scale }, t) {
+  // 縦向きの番号は縦横を入れ替えて調べる（番号の長さを文字の高さと取り違えると、引出線の棚線を表の枠と誤る）
+  const turned = t.h > t.w * 1.5;
+  const dark = turned ? (x, y) => pixel(y, x) : pixel;
+  const [bx, by, bw, bh] = turned ? [t.y, t.x, t.h, t.w] : [t.x, t.y, t.w, t.h];
+  const x0 = bx * scale, x1 = (bx + bw) * scale, y0 = by * scale, y1 = (by + bh) * scale;
   const H = y1 - y0, mid = (y0 + y1) / 2, xs = [x0, (x0 + x1) / 2, x1];
   const scan = (from, step, count, hit) => {
     for (let i = 0; i <= count; i++) if (hit(from + step * i)) return from + step * i;
